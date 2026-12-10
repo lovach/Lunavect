@@ -176,6 +176,39 @@ final class SessionNavigationIntegrationTests: XCTestCase {
         XCTAssertNil(error)
     }
 
+    /// Opt-in live Ghostty check with an operator-owned split.
+    /// JSON: {"clientPID": <pid of a process in that split>, "tty": "/dev/ttysNNN"}.
+    /// Put it in a background window, an unselected tab or an unfocused split first; the test selects it and reads its device back.
+    @MainActor func testExplicitGhosttyFixtureSelectsTheSessionsWindowTabAndSplit() async throws {
+        guard let path = ProcessInfo.processInfo.environment["LUNAVECT_GHOSTTY_NAVIGATION_FIXTURE"] else {
+            throw XCTSkip("Explicit opt-in required: focuses an operator-owned Ghostty split")
+        }
+        SessionNavigation.allowsLiveSystemInTests = true
+        defer { SessionNavigation.allowsLiveSystemInTests = false }
+        struct Fixture: Decodable { let clientPID: Int32; let tty: String }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let location = try XCTUnwrap(SessionProcess.terminalLocation(parentPID: fixture.clientPID, termProgram: "ghostty"))
+        XCTAssertEqual(location.tty, fixture.tty)
+        XCTAssertEqual(location.app, "Ghostty")
+        var row = AgentSession(provider: .claude, sessionID: "01234567-89ab-cdef-0123-456789abcdef", title: "Fixture", cwd: "/tmp",
+                               client: .terminal, phase: .running, updatedAt: Date(), observedAt: Date(), evidence: .hook)
+        row.terminalTTY = location.tty; row.terminalApp = location.app
+        let environment = TerminalFocusEnvironment(isRunning: { bundle in
+            await MainActor.run { !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty }
+        }, occupancy: { _, _, _ in .unknown }) // the fixture process need not be a provider runtime
+        let focused = try await TerminalLocation.focusSession(row, environment: environment)
+        XCTAssertTrue(focused)
+        try await Task.sleep(for: .seconds(1))
+        let script = try XCTUnwrap(NSAppleScript(source: """
+        tell application "Ghostty"
+            return tty of focused terminal of selected tab of front window is "\(fixture.tty)"
+        end tell
+        """))
+        var error: NSDictionary?
+        XCTAssertTrue(script.executeAndReturnError(&error).booleanValue, "The session's own window, tab and split must be selected")
+        XCTAssertNil(error)
+    }
+
     /// Decision 28.09: a limits check run by hand is explained, never opened, whatever
     /// origin it has; a row in a place without a route names that place before any
     /// generic route (Terminal launch, Claude Desktop link) is tried.
@@ -198,7 +231,10 @@ final class SessionNavigationIntegrationTests: XCTestCase {
             (.init(kind: .embeddedTerminal, name: "Claude"), .unknown, .embeddedTerminal("Claude")),
             (.init(kind: .embeddedTerminal, name: "Claude"), .desktop, .embeddedTerminal("Claude")),
             (.init(kind: .embeddedTerminal, name: "Codex"), .unknown, .embeddedTerminal("Codex")),
-            (.init(kind: .terminal, name: "ghostty"), .unknown, .terminalUnsupported("Ghostty")),
+            // Ghostty has a route, but without the session's device there is no tab to pick.
+            (.init(kind: .terminal, name: "Ghostty"), .unknown, .terminalTabUnavailable),
+            (.init(kind: .terminal, name: "ghostty"), .unknown, .terminalTabUnavailable),
+            (.init(kind: .terminal, name: "WezTerm"), .unknown, .terminalUnsupported("WezTerm")),
             (.init(kind: .application, name: "Cursor"), .unknown, .hostUnsupported("Cursor")),
         ]
         for (host, client, expected) in cases {

@@ -88,7 +88,7 @@ Download counts are requests for files, not a count of users or installations. R
 | Capability | When used |
 | --- | --- |
 | Read local client files and edit client configuration | After connecting a provider; the connection guide explains its handlers and status-line changes |
-| Automation (control Terminal or iTerm2) | When you open a Terminal or iTerm2 session from its row; when a session you limited or scheduled continues (the continuation is typed into its tab, or `claude --resume` / `codex resume` runs there or in a new window); and when **Open Codex in Terminal** starts Codex for hook trust. macOS asks once, and a denial is managed in System Settings → Privacy & Security → Automation. See [sessions](sessions.md) |
+| Automation (control Terminal, iTerm2 or Ghostty) | When you open a Terminal, iTerm2 or Ghostty session from its row; when a session you limited or scheduled continues in Terminal or iTerm2 (the continuation is typed into its tab, or `claude --resume` / `codex resume` runs there or in a new window); and when **Open Codex in Terminal** starts Codex for hook trust. macOS asks once, and a denial is managed in System Settings → Privacy & Security → Automation. See [sessions](sessions.md) |
 | Notifications | If you enable alerts for session completion or requests for input |
 | Launch at login | If you enable it in Settings |
 | Privileged keep-awake helper | Only for the optional experimental closed-lid mode, with macOS approval |
