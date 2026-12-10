@@ -75,7 +75,11 @@ public extension AgentSession {
         guard let launchHost else { return nil }
         switch launchHost.kind {
         case .embeddedTerminal: return .embeddedTerminal(launchHost.name)
-        case .terminal: return .terminalUnsupported(TerminalLocation.hostName(launchHost.name))
+        case .terminal:
+            // A terminal with a route (Ghostty) still needs the session's device to pick a tab.
+            let app = TerminalLocation.normalizedApp(launchHost.name)
+            return TerminalLocation.bundleIdentifier(forApp: app) != nil
+                ? .terminalTabUnavailable : .terminalUnsupported(TerminalLocation.hostName(launchHost.name))
         case .application: return .hostUnsupported(launchHost.name)
         }
     }
@@ -123,7 +127,7 @@ public enum SessionOpeningError: LocalizedError, Equatable {
         case .embeddedTerminal(let app): return L("Сессия запущена во встроенном терминале {0}. Lunavect не может переключить его вкладку: откройте окно {0}.", app)
         case .hostUnsupported(let app): return L("Сессия запущена в {0}. Lunavect пока не умеет переходить к сессиям в этом приложении: откройте окно {0}.", app)
         case .sessionMayBeOpen: return L("Сессия может быть открыта в терминале. Вернитесь в исходное окно. Через «…» можно открыть папку проекта или скопировать ID сессии.")
-        case .terminalTabUnavailable: return L("Не удалось найти исходную вкладку этой сессии. Убедитесь, что она открыта в Terminal или iTerm2, и повторите переход.")
+        case .terminalTabUnavailable: return L("Не удалось найти исходную вкладку этой сессии. Убедитесь, что она открыта в Terminal, iTerm2 или Ghostty, и повторите переход.")
         case .terminalAutomationDenied(let app): return L("Разрешите Lunavect управлять {0}: Системные настройки → Конфиденциальность и безопасность → Автоматизация. Затем повторите переход.", app)
         case .terminalFocusTimedOut(let app): return L("{0} не ответил на запрос перехода. Закройте открытые диалоги в терминале и повторите попытку.", app)
         case .terminalFocusFailed(let app): return L("Не удалось переключить вкладку в {0}. Откройте терминал и повторите переход.", app)
@@ -253,11 +257,12 @@ public enum TerminalLocation {
     /// Never launches a terminal application that is not running.
     public static func focusSession(_ session: AgentSession, environment: TerminalFocusEnvironment) async throws -> Bool {
         try Task.checkCancellation()
-        guard let target = focusTarget(for: session, running: environment.runningTarget) else {
+        guard let found = focusTarget(for: session, running: environment.runningTarget) else {
             throw SessionOpeningError.terminalTabUnavailable
         }
+        let target = Target(tty: found.tty, app: normalizedApp(found.app))
         // A named host without a navigation route is reported as such. Its device
-        // is never searched for among Terminal or iTerm2 tabs.
+        // is never searched for among the tabs of the terminals that have one.
         if !target.app.isEmpty, bundleIdentifier(forApp: target.app) == nil {
             throw SessionOpeningError.terminalUnsupported(hostName(target.app))
         }
@@ -268,7 +273,7 @@ public enum TerminalLocation {
         // A root-owned login may hide the host's name. Match the exact device
         // against running supported terminals; never launch an empty terminal.
         var apps: [String] = []
-        for app in target.app.isEmpty ? ["Terminal", "iTerm2"] : [target.app] {
+        for app in target.app.isEmpty ? ["Terminal", "iTerm2", "Ghostty"] : [target.app] {
             try Task.checkCancellation()
             if let bundle = bundleIdentifier(forApp: app), await environment.isRunning(bundle) { apps.append(app) }
         }
@@ -324,7 +329,7 @@ public enum TerminalLocation {
 
     /// The name shown for a terminal host Lunavect cannot script.
     static func hostName(_ app: String) -> String {
-        ["ghostty": "Ghostty", "WarpTerminal": "Warp", "WezTerm": "WezTerm", "Hyper": "Hyper", "Tabby": "Tabby",
+        ["WarpTerminal": "Warp", "WezTerm": "WezTerm", "Hyper": "Hyper", "Tabby": "Tabby",
          "rio": "Rio", "zellij": "Zellij", "vscode": "VS Code"][app] ?? app
     }
 
@@ -483,8 +488,14 @@ public enum TerminalLocation {
         switch app {
         case "Terminal": return "com.apple.Terminal"
         case "iTerm2": return "com.googlecode.iterm2"
+        case "Ghostty": return "com.mitchellh.ghostty"
         default: return nil
         }
+    }
+    /// One name for a host recorded in two spellings: Ghostty comes from its app bundle
+    /// ("Ghostty") or, when a root-owned login hides it, from TERM_PROGRAM ("ghostty").
+    static func normalizedApp(_ app: String) -> String {
+        app == "ghostty" ? "Ghostty" : app
     }
     /// `\z` rather than `$`: a trailing newline must not reach the script.
     public static func valid(_ tty: String) -> Bool {
@@ -557,6 +568,42 @@ public enum TerminalLocation {
             end tell
             end timeout
             return false
+            """
+        case "Ghostty":
+            // Ghostty 1.4 scripting: each split is a terminal with its device. It has no
+            // miniaturized property; `focus` brings the terminal's window to the front.
+            // The split is found first and selected outside the per-tab error handling,
+            // so a failed switch is reported as such instead of as a missing tab.
+            return """
+            with timeout of \(focusTimeout) seconds
+            tell application "Ghostty"
+                set found to missing value
+                repeat with w in windows
+                    try
+                        repeat with t in tabs of w
+                            repeat with s in terminals of t
+                                try
+                                    if tty of s is "\(tty)" then set found to {contents of w, contents of t, contents of s}
+                                on error errorMessage number errorNumber
+                                    if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
+                                end try
+                                if found is not missing value then exit repeat
+                            end repeat
+                            if found is not missing value then exit repeat
+                        end repeat
+                    on error errorMessage number errorNumber
+                        if errorNumber is -1712 or errorNumber is -1743 then error errorMessage number errorNumber
+                    end try
+                    if found is not missing value then exit repeat
+                end repeat
+                if found is missing value then return false
+                activate window (item 1 of found)
+                select tab (item 2 of found)
+                focus (item 3 of found)
+                activate
+            end tell
+            end timeout
+            return true
             """
         default: return nil
         }

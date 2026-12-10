@@ -46,7 +46,7 @@ final class TerminalFocusPolicyTests: XCTestCase {
     /// N-01 / N-15: macOS hands a closed tab's device to the next tab. A fresh
     /// hook record must not make Lunavect select that unrelated tab.
     func testDeviceWithoutTheProviderIsNotFocusedEvenWhileTheHookIsFresh() async throws {
-        for app in ["Terminal", "iTerm2"] {
+        for app in ["Terminal", "iTerm2", "Ghostty"] {
             let recorder = Recorder()
             do {
                 _ = try await TerminalLocation.focusSession(session(app: app), environment: environment(recorder, occupancy: .vacant))
@@ -101,7 +101,7 @@ final class TerminalFocusPolicyTests: XCTestCase {
 
     /// §4 item 4: a terminal app that is not running is neither scripted nor launched.
     func testTerminalThatIsNotRunningIsNeverScripted() async throws {
-        for app in ["Terminal", "iTerm2", ""] {
+        for app in ["Terminal", "iTerm2", "Ghostty", ""] {
             let recorder = Recorder()
             do {
                 _ = try await TerminalLocation.focusSession(session(app: app), environment: environment(recorder, running: []))
@@ -130,11 +130,41 @@ final class TerminalFocusPolicyTests: XCTestCase {
                                     "The second terminal keeps its share of the budget")
     }
 
+    /// A root-owned login can hide Ghostty as the host. Its exact device is
+    /// then also looked for in Ghostty, and terminals that are not running are skipped.
+    func testHiddenHostIsAlsoLookedForInGhostty() async throws {
+        let recorder = Recorder()
+        let focused = try await TerminalLocation.focusSession(
+            session(app: ""), environment: environment(recorder, running: ["com.mitchellh.ghostty"]))
+        XCTAssertTrue(focused)
+        XCTAssertEqual(recorder.scripts.map(\.app), ["Ghostty"])
+        XCTAssertEqual(recorder.scripts.first?.timeout ?? 0, Double(TerminalLocation.focusTimeout), accuracy: 0.001,
+                       "The only running candidate keeps the whole budget")
+    }
+
+    /// A denied permission and a slow Ghostty name Ghostty.
+    func testGhosttyDenialAndTimeoutNameGhostty() async throws {
+        let ghostty: Set<String> = ["com.mitchellh.ghostty"]
+        let denied = Recorder()
+        do {
+            _ = try await TerminalLocation.focusSession(session(app: "ghostty"), environment: environment(
+                denied, running: ghostty, permission: { _, _ in -1743 }))
+            XCTFail("A denied permission must not report success")
+        } catch { XCTAssertEqual(error as? SessionOpeningError, .terminalAutomationDenied("Ghostty")) }
+        XCTAssertTrue(denied.scripts.isEmpty)
+        let slow = Recorder()
+        do {
+            _ = try await TerminalLocation.focusSession(session(app: "Ghostty"), environment: environment(
+                slow, running: ghostty, script: { _, _, _ in throw SessionOpeningError.terminalFocusTimedOut("Ghostty") }))
+            XCTFail("A timeout must not report success")
+        } catch { XCTAssertEqual(error as? SessionOpeningError, .terminalFocusTimedOut("Ghostty")) }
+    }
+
     /// N-07 / N-08 / §4 items 6 and 8: identified terminals without a navigation
     /// route get an honest message; Terminal and iTerm2 are not scanned for them.
     func testUnsupportedTerminalHostsAreNamedWithoutScanningOtherTerminals() async throws {
-        for (app, name) in [("tmux", "tmux"), ("screen", "screen"), ("Ghostty", "Ghostty"), ("ghostty", "Ghostty"),
-                            ("WarpTerminal", "Warp"), ("Cursor", "Cursor"), ("kitty", "kitty")] {
+        for (app, name) in [("tmux", "tmux"), ("screen", "screen"), ("WarpTerminal", "Warp"), ("WezTerm", "WezTerm"),
+                            ("Cursor", "Cursor"), ("kitty", "kitty")] {
             let recorder = Recorder()
             do {
                 _ = try await TerminalLocation.focusSession(session(app: app), environment: environment(recorder))
@@ -143,6 +173,32 @@ final class TerminalFocusPolicyTests: XCTestCase {
             XCTAssertTrue(recorder.scripts.isEmpty, "\(app): never scan Terminal or iTerm2 tabs")
             XCTAssertTrue(recorder.running.isEmpty, app)
             XCTAssertTrue(recorder.permissions.isEmpty, app)
+        }
+    }
+
+    /// A session in Ghostty comes forward in its own window, tab and split.
+    /// The host may be recorded from the app bundle ("Ghostty") or TERM_PROGRAM ("ghostty").
+    func testGhosttySessionIsFocusedInGhostty() async throws {
+        for app in ["Ghostty", "ghostty"] {
+            let recorder = Recorder()
+            let focused = try await TerminalLocation.focusSession(
+                session(app: app), environment: environment(recorder, running: ["com.mitchellh.ghostty"]))
+            XCTAssertTrue(focused, app)
+            XCTAssertEqual(recorder.running, ["com.mitchellh.ghostty"], app)
+            XCTAssertEqual(recorder.permissions.map(\.bundle), ["com.mitchellh.ghostty"], app)
+            XCTAssertEqual(recorder.scripts.map(\.app), ["Ghostty"], app)
+            XCTAssertEqual(recorder.scripts.map(\.tty), ["/dev/ttys004"], app)
+        }
+    }
+
+    /// The live route has a Ghostty script for a validated device, and
+    /// only for one: an unvalidated path never reaches AppleScript.
+    func testGhosttyScriptExistsOnlyForAValidatedDevice() throws {
+        let script = try XCTUnwrap(TerminalLocation.focusScript(tty: "/dev/ttys004", app: "Ghostty"))
+        XCTAssertTrue(script.contains("tell application \"Ghostty\""))
+        XCTAssertTrue(script.contains("\"/dev/ttys004\""))
+        for tty in ["/dev/ttys004\n", "/dev/ttys004\" or true", "/dev/console"] {
+            XCTAssertNil(TerminalLocation.focusScript(tty: tty, app: "Ghostty"), tty)
         }
     }
 

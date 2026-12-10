@@ -4,6 +4,23 @@ The current public release is **Lunavect 0.3.0 (235)**. These records distinguis
 
 [Download and release notes](https://github.com/lovach/Lunavect/releases/tag/v0.3.0)
 
+## Ghostty session navigation checks — December 10, 2026
+
+Live checks of Ghostty session navigation with Ghostty 1.4.0 on macOS 27.2.1. Four fixture splits (A; B and C split in a second tab, both in the same project folder; D in a second window) ran `sleep` on their own devices. The opt-in test `testExplicitGhosttyFixtureSelectsTheSessionsWindowTabAndSplit` called `TerminalLocation.focusSession` with the live environment (process walk, Apple event permission check, `osascript` focus script) and then read the focused device back from Ghostty.
+
+| Scenario | Result |
+| --- | --- |
+| Multiple windows | From window D, opening A brought A's window to the front with A focused. |
+| Multiple tabs | From tab 1 (A), opening B selected tab 2 and focused B. |
+| Splits | From split B, opening C focused C in the same tab. |
+| Same project, two sessions | B and C share one folder; each was opened by its device, both directions, never the other split. |
+| Minimized window | D was taken out of full screen and minimized (`AXMinimized` true); opening D restored it (`AXMinimized` false, on screen) with D focused. |
+| Automation permission | The test's responsible app already had Automation permission for Ghostty; the permission check passed without a prompt. |
+| Session row click | In a locally built, ad-hoc signed app, clicking a session row in the menu bar moved Ghostty from another tab to the session's tab. Automation permission for Ghostty was granted on first use. |
+| Not checked live | A denied permission and `macos-applescript = false` (unit tests only); a split whose device no longer exists (checked earlier with a read-only script: no match returns "not found"). |
+
+To repeat: create the fixtures, write `{"clientPID": <pid in the split>, "tty": "/dev/ttysNNN"}` to a file and run `LUNAVECT_GHOSTTY_NAVIGATION_FIXTURE=<file> swift test --filter testExplicitGhosttyFixtureSelectsTheSessionsWindowTabAndSplit`.
+
 ## 0.3.0 release checks — November 18, 2026
 
 | Area | Result |

@@ -5438,12 +5438,12 @@
     "fr": "Tout n’a pas été rétabli : Keep Awake ou une demande macOS est encore en cours. Réessayez dans quelques secondes.",
     "zh-Hans": "未能全部恢复：Keep Awake 或 macOS 请求仍在进行中。请几秒后重试。"
   },
-  "Не удалось найти исходную вкладку этой сессии. Убедитесь, что она открыта в Terminal или iTerm2, и повторите переход.": {
-    "en": "Could not find this session’s original tab. Make sure it is open in Terminal or iTerm2, then try again.",
-    "de": "Der ursprüngliche Tab dieser Sitzung wurde nicht gefunden. Prüfen Sie, ob er in Terminal oder iTerm2 geöffnet ist, und versuchen Sie es erneut.",
-    "es": "No se encontró la pestaña original de esta sesión. Comprueba que esté abierta en Terminal o iTerm2 y vuelve a intentarlo.",
-    "fr": "L’onglet d’origine de cette session est introuvable. Vérifiez qu’il est ouvert dans Terminal ou iTerm2, puis réessayez.",
-    "zh-Hans": "找不到此会话的原始标签页。请确认它在 Terminal 或 iTerm2 中打开，然后重试。"
+  "Не удалось найти исходную вкладку этой сессии. Убедитесь, что она открыта в Terminal, iTerm2 или Ghostty, и повторите переход.": {
+    "en": "Could not find this session’s original tab. Make sure it is open in Terminal, iTerm2 or Ghostty, then try again.",
+    "de": "Der ursprüngliche Tab dieser Sitzung wurde nicht gefunden. Prüfen Sie, ob er in Terminal, iTerm2 oder Ghostty geöffnet ist, und versuchen Sie es erneut.",
+    "es": "No se encontró la pestaña original de esta sesión. Comprueba que esté abierta en Terminal, iTerm2 o Ghostty y vuelve a intentarlo.",
+    "fr": "L’onglet d’origine de cette session est introuvable. Vérifiez qu’il est ouvert dans Terminal, iTerm2 ou Ghostty, puis réessayez.",
+    "zh-Hans": "找不到此会话的原始标签页。请确认它在 Terminal、iTerm2 或 Ghostty 中打开，然后重试。"
   },
   "Разрешите Lunavect управлять {0}: Системные настройки → Конфиденциальность и безопасность → Автоматизация. Затем повторите переход.": {
     "en": "Allow Lunavect to control {0} in System Settings → Privacy & Security → Automation, then try again.",
