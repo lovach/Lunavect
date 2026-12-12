@@ -96,11 +96,6 @@ import WeekleftCore
 
     /// Estimated percent of a limit window a session used, and its current pace in percent an hour.
     func share(of session: SessionTokens, window: QuotaWindow?, now: Date) -> (percent: Double, perHour: Double)? {
-        guard let window, let percent = ledger.limitPercent(of: session, window: window, now: now),
-              let resets = window.resetsAt else { return nil }
-        let start = resets.addingTimeInterval(-Double(window.durationMinutes) * 60)
-        let total = ledger.weight(session.provider, from: start, to: now)
-        let perHour = total > 0 ? window.usedPercent * session.rate(now: now) / total : 0
-        return (percent, perHour)
+        ledger.limitUsage(of: session, window: window, now: now)
     }
 }
