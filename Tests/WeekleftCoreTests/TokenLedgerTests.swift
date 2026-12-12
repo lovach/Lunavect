@@ -179,6 +179,46 @@ final class TokenLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.sessions["claude:a"]!.rate(now: now), 1500, accuracy: 1, "300 output tokens at weight 5 in the last hour")
     }
 
+    func testSessionSharesExcludePreResetUsageInTheSameHour() throws {
+        let start = now.addingTimeInterval(-3620) // 18:59:40 UTC
+        let week = try QuotaWindow(usedPercent: 6, durationMinutes: 10080, resetsAt: start.addingTimeInterval(604800))
+        var ledger = TokenLedger()
+        ledger.recentFrom = start.addingTimeInterval(-7200)
+        func record(_ id: String, _ seconds: TimeInterval, _ input: Int64) {
+            ledger.record(TokenCounts(input: input), provider: .codex, session: id, cwd: "", model: "",
+                          subagent: false, at: start.addingTimeInterval(seconds), now: now, calendar: .current)
+        }
+        record("before", -1800, 100000)
+        record("ongoing", -3580, 3600)
+        record("ongoing", 600, 80)
+        record("after", 1200, 200)
+
+        let shares = try ledger.sessions.mapValues { try XCTUnwrap(ledger.limitUsage(of: $0, window: week, now: now)) }
+        XCTAssertEqual(shares["codex:before"]?.percent, 0)
+        XCTAssertEqual(shares.values.reduce(0.0) { $0 + $1.percent }, 6, accuracy: 0.001)
+        // The first hour contributes an estimated 20 of 3600. The next hour
+        // contributes 80. The other active session contributes 200.
+        let ongoing = try XCTUnwrap(shares["codex:ongoing"])
+        XCTAssertEqual(ongoing.percent, 2, accuracy: 0.001)
+        XCTAssertEqual(ongoing.perHour, 1.6, accuracy: 0.001)
+        let after = try XCTUnwrap(ledger.sessions["codex:after"])
+        XCTAssertNil(ledger.limitUsage(of: after, window: week, now: start.addingTimeInterval(604800)))
+    }
+
+    func testHourlyPaceIsBoundedByAWindowYoungerThanAnHour() throws {
+        let start = now.addingTimeInterval(-900)
+        let week = try QuotaWindow(usedPercent: 4, durationMinutes: 10080, resetsAt: start.addingTimeInterval(604800))
+        var ledger = TokenLedger()
+        for seconds in [-1800.0, 120.0] {
+            ledger.record(TokenCounts(input: 100), provider: .codex, session: "a", cwd: "", model: "",
+                          subagent: false, at: start.addingTimeInterval(seconds), now: now, calendar: .current)
+        }
+        let session = try XCTUnwrap(ledger.sessions["codex:a"])
+        let share = try XCTUnwrap(ledger.limitUsage(of: session, window: week, now: now))
+        XCTAssertEqual(share.percent, 4, accuracy: 0.001)
+        XCTAssertEqual(share.perHour, 4, accuracy: 0.001)
+    }
+
     func testOldDaysFeedTheArchiveButNotTheSessions() throws {
         var ledger = TokenLedger()
         let calendar = Calendar(identifier: .gregorian)

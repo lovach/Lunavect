@@ -77,6 +77,19 @@ public struct SessionTokens: Codable, Sendable, Equatable {
         let first = Int(floor(start.timeIntervalSince1970 / 3600)), last = Int(floor(end.timeIntervalSince1970 / 3600))
         return hours.reduce(0) { $1.key >= first && $1.key <= last ? $0 + $1.value : $0 }
     }
+    /// Estimate only the fraction of the first hourly bucket inside the window.
+    fileprivate func windowWeight(since start: Date, now: Date) -> Double {
+        guard start < now, (last ?? now) >= start, (first ?? start) <= now else { return 0 }
+        let hour = Int(floor(start.timeIntervalSince1970 / 3600))
+        let total = weight(from: start, to: now)
+        guard let boundary = hours[hour], boundary > 0 else { return total }
+        let from = max(Double(hour) * 3600, (first ?? .distantPast).timeIntervalSince1970)
+        let until = min(Double(hour + 1) * 3600, (min(now, last ?? now)).timeIntervalSince1970)
+        guard start.timeIntervalSince1970 > from, until > from else { return total }
+        let fraction = min(1, max(0, (until - start.timeIntervalSince1970) / (until - from)))
+        return max(0, total - boundary + boundary * fraction)
+    }
+
     /// Weighted tokens in the last hour, by whole hours: the current one and the part of the previous one.
     public func rate(now: Date) -> Double {
         let position = now.timeIntervalSince1970 / 3600, hour = Int(floor(position))
@@ -509,14 +522,24 @@ public struct TokenLedger: Codable, Sendable, Equatable {
         return sessions.values.reduce(0) { $1.provider == provider ? $0 + $1.weight(from: start, to: end) : $0 }
     }
 
-    /// A session's estimated share of a limit window: the window's used percent split by weighted tokens.
-    /// Use outside the command line (a chat in the Claude app) is not in the logs, so this can run high.
-    public func limitPercent(of session: SessionTokens, window: QuotaWindow?, now: Date) -> Double? {
-        guard let window, let resets = window.resetsAt, window.usedPercent > 0 else { return nil }
+    /// Use the same time boundaries and granularity for every session and the
+    /// denominator. The provider's recent minute totals cannot be mixed with
+    /// entire session hours, especially right after a mid-hour quota reset.
+    public func limitUsage(of session: SessionTokens, window: QuotaWindow?, now: Date) -> (percent: Double, perHour: Double)? {
+        guard let window, let resets = window.resetsAt, resets > now, window.usedPercent > 0 else { return nil }
         let start = resets.addingTimeInterval(-Double(window.durationMinutes) * 60)
-        let total = weight(session.provider, from: start, to: now)
+        let total = sessions.values.reduce(0.0) { sum, entry in
+            entry.provider == session.provider ? sum + entry.windowWeight(since: start, now: now) : sum
+        }
         guard total > 0 else { return nil }
-        return window.usedPercent * session.weight(from: start, to: now) / total
+        let scale = window.usedPercent / total
+        let week = session.windowWeight(since: start, now: now)
+        let recent = session.windowWeight(since: max(start, now.addingTimeInterval(-3600)), now: now)
+        return (week * scale, recent * scale)
+    }
+
+    public func limitPercent(of session: SessionTokens, window: QuotaWindow?, now: Date) -> Double? {
+        limitUsage(of: session, window: window, now: now)?.percent
     }
 
     private static let fractional: ISO8601DateFormatter = {
